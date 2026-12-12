@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<title>Local Shad Web fixture</title>
+<style>
+  .chat { padding: 10px; max-width: 650px; }
+  .bubble { display: block; margin: 6px; border: 1px solid #aaa; padding: 6px; }
+  .is-chosen { background: #b9f9cf; }
+</style>
+<div id="chatlist">
+  <button class="chatlist-chat active" data-peer-id="g1"><span class="peer-title">علوم</span></button>
+  <button class="chatlist-chat" data-peer-id="g2"><span class="peer-title">اجتماعی</span></button>
+</div>
+<div class="chat">
+  <div class="topbar"><div class="chat-info"><span class="peer-title"></span></div></div>
+  <div class="bubbles"></div>
+  <div class="chat-input">
+    <div class="input-message-input" contenteditable="true" style="height:30px;background:#ddd"></div>
+    <button class="btn-send is-send">ارسال</button>
+  </div>
+</div>
+<script src="fixture.js"></script>
+</html>

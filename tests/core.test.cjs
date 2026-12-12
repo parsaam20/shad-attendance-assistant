@@ -1,0 +1,36 @@
+const assert = require("node:assert/strict");
+require("../ui/core.js");
+const study = globalThis.StudyCore;
+assert.equal(study.readTime("۰۸:۳۰"), 510);
+assert.equal(study.readTime("٨:٣٠"), 510);
+assert.equal(study.readTime("۹٫۳۰"), 570);
+assert.equal(study.readTime("۲۴:۰۰"), null);
+assert.deepEqual(study.tehran(new Date("2026-12-12T04:30:28Z")), {
+  midnight: Date.UTC(2026, 11, 12), minute: 480
+});
+const classA = { day: 6, start: 480, end: 570, group: "test" };
+const classB = { day: 6, start: 1430, end: 15, group: "night" };
+assert.equal(study.matchingSessions([classA], new Date("2026-12-12T04:29:59Z")).length, 0);
+const start = study.matchingSessions([classA], new Date("2026-12-12T04:30:28Z"))[0];
+assert.equal(start.elapsed, 0);
+assert.equal(start.start, Date.UTC(2026, 11, 12, 4, 30));
+assert.equal(study.nextClass([classA, classB], new Date("2026-12-12T04:29:59Z")), classA);
+assert.equal(study.nextClass([classA, classB], new Date("2026-12-12T04:30:28Z")), classB);
+assert.equal(study.pollStart(start, [classA]), start.start - 3600000);
+const previous = { day: 6, start: 420, end: 460, group: "test" };
+assert.equal(study.pollStart(start, [classA, previous]), start.start - 20 * 60000);
+assert.equal(study.matchingSessions([classA], new Date("2026-12-12T06:00:00Z")).length, 0);
+const midnight = study.matchingSessions([classB], new Date("2026-12-12T20:40:00Z"))[0];
+assert.equal(midnight.elapsed, 20);
+assert.equal(midnight.key, "night/2026-12-12/1430");
+const aliases = study.names("نازنین نمونه ۲۰۱", "نازنین، نازنین نمونه");
+assert.ok(study.questionLike("نازنین، چرا شب سردتره؟"));
+assert.ok(study.targeted({ text: "نازنین، چرا؟" }, aliases));
+assert.ok(study.targeted({ text: "چرا؟", replyToMe: true }, aliases));
+assert.ok(!study.targeted({ text: "نازنین‌دوست چرا؟" }, study.names("نازنین نمونه", "")) );
+assert.equal(study.redact("نازنین نمونه چه گفته؟", aliases), "دانش‌آموز چه گفته؟");
+assert.equal(study.samePerson({ key: "peer:t1", name: "X" }, { key: "peer:t2", name: "X" }), false);
+assert.equal(study.apiBase("https://api.example.com/v1/"), "https://api.example.com/v1");
+assert.throws(() => study.apiBase("http://api.example.com/v1"));
+assert.throws(() => study.apiBase("https://key@api.example.com/v1"));
+console.log("PASS: Tehran class times, midnight sessions, Persian input, teacher identity, targeting, API URL.");

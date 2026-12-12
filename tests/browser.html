@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Shad Class Assistant browser tests</title>
+<script>localStorage.removeItem("shad-assistant-v1");</script>
+<main>
+  <h1>Shad Class Assistant browser tests</h1>
+  <pre id="result" role="status">Running…</pre>
+  <iframe id="test-fixture" title="Sample conversation" src="fixture.html" width="760" height="420"></iframe>
+  <iframe id="test-ui" title="Schedule UI" src="../ui/index.html" width="390" height="450"></iframe>
+</main>
+<script src="browser.test.js"></script>

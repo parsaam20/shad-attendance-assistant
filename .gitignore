@@ -1,0 +1,27 @@
+# Build outputs
+build/
+bin/
+obj/
+*.apk
+*.exe
+*.dll
+*.config.bak
+
+# Signing secrets (never commit)
+*.p12
+*.keystore
+*.jks
+signing-password.txt
+signing.p12
+
+# Runtime / local data
+.env
+.shad_session/
+reports/
+.venv/
+node_modules/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+*.log

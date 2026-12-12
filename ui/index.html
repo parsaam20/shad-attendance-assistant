@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>برنامهٔ کلاس‌های شاد</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="core.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <div>
+        <h1>برنامهٔ کلاس‌های شاد</h1>
+        <p id="summary">برنامهٔ هفتگی به وقت تهران</p>
+      </div>
+      <button id="toggle" class="primary" type="button">شروع خودکار</button>
+      <button id="inspect" type="button" title="ساختار واقعی صفحهٔ بازِ شاد را در فایل متنی ذخیره می‌کند">عیب‌یابی شاد</button>
+    </header>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <nav aria-label="بخش‌های برنامه">
+      <button type="button" data-page="schedule" aria-current="page">کلاس‌ها</button>
+      <button type="button" data-page="settings">هوش مصنوعی</button>
+      <button type="button" data-page="log">گزارش</button>
+    </nav>
+
+    <section id="schedule" aria-label="کلاس‌ها">
+      <div class="section-head"><h2>برنامهٔ هفتگی</h2><button id="add" type="button">افزودن کلاس</button></div>
+      <div id="classes"></div>
+      <form id="class-form" novalidate hidden>
+        <h2 id="class-form-title">کلاس جدید</h2>
+        <div class="grid">
+          <label>نام کلاس<input id="class-name" maxlength="80" placeholder="پیش‌فرض نام گروه"></label>
+          <label>گروه شاد<select id="class-group" required></select></label>
+          <label>روز<select id="class-day"></select></label>
+          <label>شروع کلاس<input id="class-start" required inputmode="text" maxlength="12" placeholder="۰۸:۰۰" dir="ltr"></label>
+          <label>پایان کلاس، اختیاری<input id="class-end" inputmode="text" maxlength="12" placeholder="یک ساعت بعد" dir="ltr"></label>
+          <label>روش ثبت حضور
+            <select id="class-mode">
+              <option value="auto">نظرسنجی، سپس پیام حاضر</option>
+              <option value="poll">فقط نظرسنجی</option>
+              <option value="text">فقط پیام حاضر</option>
+            </select>
+          </label>
+          <label class="wide">دبیر گروه<select id="class-teacher"></select></label>
+          <label class="wide">گفت‌وگوی خصوصی دبیر، اختیاری<select id="class-private"></select></label>
+        </div>
+        <div class="hint">گروه یا چت خصوصی را در نوار «شاد» باز و «ثبت گفتگو» را بزنید. برای انتخاب دبیر در گروه، «ثبت دبیر» را بزنید و روی پیام او بزنید.</div>
+        <p id="class-error" role="alert" hidden></p>
+        <div class="actions">
+          <button class="primary" type="submit">ذخیرهٔ کلاس</button>
+          <button id="cancel-class" type="button">انصراف</button>
+        </div>
+      </form>
+      <details id="registered">
+        <summary>گفت‌وگوهای ثبت‌شده <span id="group-count"></span></summary>
+        <div id="groups"></div>
+      </details>
+    </section>
+
+    <section id="settings" aria-label="هوش مصنوعی" hidden>
+      <form id="ai-form">
+        <h2>پاسخ فارسی به دبیر</h2>
+        <p>برنامه در ساعت کلاس، پیام تازهٔ دبیر ثبت‌شده را بررسی می‌کند. برای تشخیص خطاب در پیام صوتی، صدای دبیر برای تبدیل به متن به سرویس انتخابی شما فرستاده می‌شود.</p>
+        <div class="grid">
+          <label class="wide">نام دانش‌آموز در شاد<input id="student-name" maxlength="100"></label>
+          <label class="wide">نام‌های خطاب، با ویرگول جدا کنید<input id="student-aliases" maxlength="180" placeholder="مهسا، مهسا آقا محمدی"></label>
+          <label class="wide">آدرس پایهٔ API<input id="api-url" dir="ltr" type="url" required maxlength="250" autocomplete="off"></label>
+          <label class="wide">کلید API<input id="api-key" dir="ltr" type="password" maxlength="1024" autocomplete="off" placeholder="در همین دستگاه ذخیره می‌شود"></label>
+          <label>مدل پاسخ متنی<input id="text-model" dir="ltr" required maxlength="100"></label>
+          <label>مدل تبدیل صوت<input id="audio-model" dir="ltr" required maxlength="100"></label>
+          <label class="wide">عملکرد پاسخ
+            <select id="reply-mode">
+              <option value="off">خاموش</option>
+              <option value="auto">ارسال خودکار پاسخ در شاد</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">ذخیرهٔ تنظیمات</button>
+          <button type="button" id="test-api">آزمایش API</button>
+          <button type="button" id="forget-key" class="plain danger">حذف کلید</button>
+        </div>
+        <p id="api-status" role="status" aria-live="polite" class="hint">آزمایش API یک سؤال نمونه به سرویس می‌فرستد.</p>
+      </form>
+    </section>
+
+    <section id="log" aria-label="گزارش" hidden>
+      <div class="section-head"><h2>گزارش فعالیت</h2></div>
+      <div id="entries"></div>
+    </section>
+  </main>
+</body>
+</html>
