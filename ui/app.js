@@ -12,6 +12,7 @@
   const defaults = {
     classes: [], groups: {}, attempts: {}, log: [],
     profile: { name: "مهسا آقا محمدی ۲۰۱", aliases: "مهسا، مهسا آقا محمدی",
+      attendanceName: "مهسا آقا محمدی",
       base: "https://api.openai.com/v1", text: "gpt-6-luna", audio: "gpt-transcribe", reply: "off" }
   };
   let state = defaults;
@@ -221,6 +222,7 @@
   function refreshProfile() {
     $("student-name").value = state.profile.name;
     $("student-aliases").value = state.profile.aliases;
+    $("student-attendance-name").value = state.profile.attendanceName || "";
     $("api-url").value = state.profile.base;
     $("text-model").value = state.profile.text;
     $("audio-model").value = state.profile.audio;
@@ -229,6 +231,7 @@
   function profileFromForm() {
     return {
       name: $("student-name").value.trim(), aliases: $("student-aliases").value.trim(),
+      attendanceName: $("student-attendance-name").value.trim(),
       base: core.apiBase($("api-url").value.trim()), text: $("text-model").value.trim(),
       audio: $("audio-model").value.trim(), reply: $("reply-mode").value
     };
@@ -383,7 +386,9 @@
       }
     }
     if (!canSend()) return;
-    display(await once(key, title, () => remote("send", { group, body: "سلام  مهسا آقامحمدی - حاضر", after: range.textStart })));
+    const attendanceName = (state.profile.attendanceName || "").trim();
+    const attendanceBody = attendanceName ? ("سلام  " + attendanceName + " - حاضر") : "حاضر";
+    display(await once(key, title, () => remote("send", { group, body: attendanceBody, after: range.textStart })));
   }
   function answerText(response) {
     const answer = (typeof response === "string" ? response : "")
