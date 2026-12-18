@@ -44,7 +44,7 @@
       const id = ++nextRequest;
       const message = { id, op, args };
       if (!window.chrome?.webview && !window.ShadHost?.request) {
-        reject(new Error("این صفحه را در برنامهٔ کلاس‌های شاد باز کنید."));
+        reject(new Error("این صفحه را در ثبت خودکار حضور در شاد باز کنید."));
         return;
       }
       const timeout = setTimeout(() => {

@@ -25,7 +25,7 @@ namespace ShadAssistant
             {
                 if (!first && testRoot == null)
                 {
-                    MessageBox.Show("برنامهٔ کلاس‌های شاد از قبل باز است.", "کلاس‌های شاد");
+                    MessageBox.Show("ثبت خودکار حضور در شاد از قبل باز است.", "ثبت خودکار حضور در شاد");
                     return;
                 }
                 Application.Run(new AssistantWindow(testRoot));
@@ -57,7 +57,7 @@ namespace ShadAssistant
         {
             this.testRoot = testRoot;
             profile = testRoot ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ShadAssistant");
-            Text = "برنامهٔ کلاس‌های شاد";
+            Text = "ثبت خودکار حضور در شاد";
             BackColor = Color.FromArgb(238, 244, 241);
             ForeColor = Color.FromArgb(27, 48, 48);
             Font = new Font("Segoe UI", 10);
