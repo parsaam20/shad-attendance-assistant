@@ -206,6 +206,7 @@
     editing = item?.id || null;
     $("class-form-title").textContent = editing ? "ویرایش کلاس" : "کلاس جدید";
     $("class-name").value = item?.name || "";
+    $("class-student-name").value = item?.attendanceName || state.profile.attendanceName || "";
     $("class-day").value = item?.day ?? new Date(core.tehran(new Date()).midnight).getUTCDay();
     $("class-start").value = core.faDigits(core.printTime(item?.start ?? 480));
     $("class-end").value = item ? core.faDigits(core.printTime(item.end)) : "";
@@ -386,7 +387,7 @@
       }
     }
     if (!canSend()) return;
-    const attendanceName = (state.profile.attendanceName || "").trim();
+    const attendanceName = (classroom.attendanceName || state.profile.attendanceName || "").trim();
     const attendanceBody = attendanceName ? ("سلام  " + attendanceName + " - حاضر") : "حاضر";
     display(await once(key, title, () => remote("send", { group, body: attendanceBody, after: range.textStart })));
   }
@@ -547,15 +548,19 @@
       return classError("این گروه در همین روز و ساعت، کلاس ثبت‌شده دارد.", "class-start");
     }
     const name = $("class-name").value.trim() || state.groups[group].title;
+    const attendanceName = $("class-student-name").value.trim();
     const item = { id: editing || crypto.getRandomValues(new Uint32Array(3)).join("-"), name,
       group, day, start, end, mode: $("class-mode").value, teacher: $("class-teacher").value,
-      privateChat: $("class-private").value };
+      privateChat: $("class-private").value, attendanceName };
     const classes = [...state.classes.filter(c => c.id !== editing), item];
-    try { persist({ ...state, classes }); }
+    // The class student name also becomes the default name used for attendance messages.
+    const profile = attendanceName ? { ...state.profile, attendanceName } : state.profile;
+    try { persist({ ...state, classes, profile }); }
     catch { return classError("ذخیرهٔ کلاس روی این دستگاه ممکن نشد. اطلاعات فرم حفظ شده است."); }
     $("class-form").hidden = true;
     renderSchedule();
-    showNotice("کلاس ذخیره شد.");
+    refreshProfile();
+    showNotice(attendanceName ? ("کلاس ذخیره شد. نام «" + attendanceName + "» برای پیام حضور تنظیم شد.") : "کلاس ذخیره شد.");
   });
   $("ai-form").addEventListener("submit", async event => {
     event.preventDefault();
