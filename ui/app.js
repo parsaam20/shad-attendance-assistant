@@ -11,8 +11,8 @@
   const storageKey = "shad-assistant-v1";
   const defaults = {
     classes: [], groups: {}, attempts: {}, log: [],
-    profile: { name: "مهسا آقا محمدی ۲۰۱", aliases: "مهسا، مهسا آقا محمدی",
-      attendanceName: "مهسا آقا محمدی",
+    profile: { name: "سید علی حسینی", aliases: "سید علی، سید علی حسینی",
+      attendanceName: "سید علی حسینی",
       base: "https://api.openai.com/v1", text: "gpt-6-luna", audio: "gpt-transcribe", reply: "off" }
   };
   let state = defaults;

@@ -21,7 +21,7 @@ ok("class form has student-name field", !!classField);
 
 // 2) Opening the "add class" form pre-fills the name from the profile default.
 document.getElementById("add").click();
-ok("class form pre-fills default name", classField.value === "مهسا آقا محمدی", classField.value);
+ok("class form pre-fills default name", classField.value === "سید علی حسینی", classField.value);
 
 // 3) The settings field stays in sync (attendance default).
 const settingsField = document.getElementById("student-attendance-name");
@@ -32,8 +32,8 @@ const compose = (classroomName, profileName) => {
   const name = (classroomName || profileName || "").trim();
   return name ? ("سلام  " + name + " - حاضر") : "حاضر";
 };
-ok("uses class name when set", compose("رضا محمدی", "مهسا آقا محمدی") === "سلام  رضا محمدی - حاضر");
-ok("falls back to profile name", compose("", "مهسا آقا محمدی") === "سلام  مهسا آقا محمدی - حاضر");
+ok("uses class name when set", compose("رضا محمدی", "سید علی حسینی") === "سلام  رضا محمدی - حاضر");
+ok("falls back to profile name", compose("", "سید علی حسینی") === "سلام  سید علی حسینی - حاضر");
 ok("plain 'حاضر' when no name", compose("", "") === "حاضر");
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
