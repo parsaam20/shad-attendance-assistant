@@ -206,7 +206,7 @@
     editing = item?.id || null;
     $("class-form-title").textContent = editing ? "ویرایش کلاس" : "کلاس جدید";
     $("class-name").value = item?.name || "";
-    $("class-student-name").value = item?.attendanceName || state.profile.attendanceName || "";
+    $("class-student-name").value = item?.attendanceName || "";
     $("class-day").value = item?.day ?? new Date(core.tehran(new Date()).midnight).getUTCDay();
     $("class-start").value = core.faDigits(core.printTime(item?.start ?? 480));
     $("class-end").value = item ? core.faDigits(core.printTime(item.end)) : "";

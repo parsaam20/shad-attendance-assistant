@@ -19,9 +19,10 @@ const ok = (n, c, e = "") => { c ? (pass++, console.log("PASS:", n)) : (fail++, 
 const classField = document.getElementById("class-student-name");
 ok("class form has student-name field", !!classField);
 
-// 2) Opening the "add class" form pre-fills the name from the profile default.
+// 2) Opening the "add class" form leaves the name empty with a generic placeholder.
 document.getElementById("add").click();
-ok("class form pre-fills default name", classField.value === "سید علی حسینی", classField.value);
+ok("new class: name field empty", classField.value === "", classField.value);
+ok("new class: placeholder is generic", classField.getAttribute("placeholder") === "نام و نام خانوادگی", classField.getAttribute("placeholder"));
 
 // 3) The settings field stays in sync (attendance default).
 const settingsField = document.getElementById("student-attendance-name");
