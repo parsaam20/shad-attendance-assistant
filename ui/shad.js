@@ -341,6 +341,8 @@
          el.querySelector("svg[class*=send],svg[class*=arrow],i[class*=send],[class*=rbico-send],[class*=ic_send]")));
   }
   // Put text into the Shad editor so its AngularJS model actually registers it.
+  // On Android WebView, Telegram Web listens for composition events (not just input),
+  // because real mobile typing goes through the IME/composition pipeline.
   function typeInto(input, body) {
     input.focus();
     try {
@@ -351,6 +353,11 @@
       selection.removeAllRanges();
       selection.addRange(range);
     } catch { /* Selection API may be unavailable; fall through to direct assignment. */ }
+    // --- Composition API events (critical for Android WebView) ---
+    try {
+      input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+      input.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: body }));
+    } catch { /* CompositionEvent may not be constructable in all environments */ }
     let inserted = false;
     try { inserted = document.execCommand("insertText", false, body); } catch { inserted = false; }
     if (!inserted || !draftValue(input)) {
@@ -367,11 +374,16 @@
         input.textContent = body;
       }
     }
+    try {
+      input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: body }));
+    } catch { }
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromComposition", data: body }));
     input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
-    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: body.slice(-1) || "Enter" }));
+    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) || "Enter" }));
     // Shad also mirrors the rich editor into a hidden ng-model textarea; sync it too.
     const mirror = input.parentElement?.querySelector("textarea") ||
-      input.closest(".chat-input,.composer,.im_send_panel,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
+      input.closest(".chat-input,.composer,.im_send_panel,.new-message-wrapper,.chat-input-wrapper,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
     if (mirror && typeof mirror.value === "string") {
       mirror.value = body;
       mirror.dispatchEvent(new Event("input", { bubbles: true }));
@@ -473,6 +485,43 @@
           if (typeof fn === "function") { fn.call(ctrl); return true; }
         }
         current = current.parent();
+      }
+    } catch { }
+    return false;
+  }
+  // Nuclear option: call Telegram Web's internal service to send a message directly,
+  // bypassing all DOM/button interactions. This works even when the model is out of sync.
+  function serviceSend(body) {
+    try {
+      if (typeof angular === "undefined") return false;
+      const inj = angular.element(document.body).injector();
+      if (!inj) return false;
+      // Get current peer ID from the URL hash or active tab
+      const hashMatch = location.hash.match(/[#&]c=([^&]+)/);
+      const peerID = hashMatch ? hashMatch[1] : null;
+      if (!peerID) return false;
+      // Try known Telegram Web service names for sending text
+      const serviceNames = ["MsgsModel", "MsgsManager", "ApiFactory", "MessagesModel", "MsgsActions"];
+      for (const name of serviceNames) {
+        try {
+          const svc = inj.get(name);
+          if (!svc) continue;
+          // Try various method names
+          const methods = ["sendText", "sendMessage", "send", "sendPlainMessage"];
+          for (const m of methods) {
+            if (typeof svc[m] === "function") {
+              try { svc[m](peerID, body); return true; } catch {}
+              try { svc[m](peerID, { message: body }); return true; } catch {}
+            }
+          }
+        } catch { /* service not registered */ }
+      }
+      // Also try via window globals that Telegram Web sometimes exposes
+      if (window.app && typeof window.app.sendText === "function") {
+        try { window.app.sendText(peerID, body); return true; } catch {}
+      }
+      if (window.MsgsModel && typeof window.MsgsModel.sendText === "function") {
+        try { window.MsgsModel.sendText(peerID, body); return true; } catch {}
       }
     } catch { }
     return false;
@@ -594,9 +643,10 @@
     const enterSend = () => { input.focus(); pressEnter(input); };
     const ngSend = () => angularSend(input, findButton());
     const posTap = () => { const b = findSendByPosition(); if (b) tap(b); };
+    const svcSend = () => serviceSend(body);
     const triggers = mobile
-      ? [ngTrigger, tapSend, enterSend, ngSend, posTap]
-      : [enterSend, ngTrigger, tapSend, ngSend, posTap];
+      ? [ngTrigger, tapSend, svcSend, enterSend, ngSend, posTap]
+      : [enterSend, ngTrigger, tapSend, svcSend, ngSend, posTap];
     for (const run of triggers) {
       if (sent()) return done();
       run();
