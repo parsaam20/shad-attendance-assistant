@@ -345,6 +345,24 @@
   // because real mobile typing goes through the IME/composition pipeline.
   function typeInto(input, body) {
     input.focus();
+    // --- Method A: Paste event (Telegram Web K updates model on paste) ---
+    try {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", body);
+      const pasteEvt = new ClipboardEvent("paste", {
+        bubbles: true, cancelable: true, clipboardData: dt
+      });
+      input.dispatchEvent(pasteEvt);
+    } catch { /* ClipboardEvent/DataTransfer may not be constructable */ }
+    // --- Method B: childList mutation via appendChild (triggers MutationObserver) ---
+    try {
+      input.textContent = "";
+      const span = document.createElement("span");
+      span.setAttribute("data-shad-assist", "1");
+      span.textContent = body;
+      input.appendChild(span);
+    } catch { input.textContent = body; }
+    // --- Method C: execCommand + composition (original approach, kept as fallback) ---
     try {
       const selection = window.getSelection();
       const range = document.createRange();
@@ -352,104 +370,120 @@
       range.collapse(false);
       selection.removeAllRanges();
       selection.addRange(range);
-    } catch { /* Selection API may be unavailable; fall through to direct assignment. */ }
-    // --- Composition API events (critical for Android WebView) ---
+    } catch { }
     try {
       input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
       input.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: body }));
-    } catch { /* CompositionEvent may not be constructable in all environments */ }
-    let inserted = false;
-    try { inserted = document.execCommand("insertText", false, body); } catch { inserted = false; }
-    if (!inserted || !draftValue(input)) {
-      // Use native value setter to bypass any framework-attached property setters
-      if (typeof input.value === "string") {
-        try {
-          const proto = input instanceof HTMLTextAreaElement
-            ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-          if (setter) setter.call(input, body);
-          else input.value = body;
-        } catch { input.value = body; }
-      } else {
-        input.textContent = body;
-      }
-    }
-    try {
+      document.execCommand("insertText", false, body);
       input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: body }));
     } catch { }
-    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromComposition", data: body }));
-    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
-    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: body.slice(-1) || "Enter" }));
-    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) || "Enter" }));
-    // Shad also mirrors the rich editor into a hidden ng-model textarea; sync it too.
-    const mirror = input.parentElement?.querySelector("textarea") ||
-      input.closest(".chat-input,.composer,.im_send_panel,.new-message-wrapper,.chat-input-wrapper,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
+    // --- Method D: textarea/input native setter (for non-contenteditable) ---
+    if (typeof input.value === "string" && !input.isContentEditable) {
+      try {
+        const proto = input instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+        if (setter) setter.call(input, body); else input.value = body;
+      } catch { input.value = body; }
+    }
+    // --- Dispatch input events on multiple levels (event delegation) ---
+    const levels = [input];
+    let p = input.parentElement;
+    for (let i = 0; i < 5 && p; i++) { levels.push(p); p = p.parentElement; }
+    for (const el of levels) {
+      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) || "a" }));
+    // --- Mirror textarea sync ---
+    const mirror = input.closest(".chat-input,.composer,.new-message-wrapper,.chat-input-wrapper,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
     if (mirror && typeof mirror.value === "string") {
       mirror.value = body;
       mirror.dispatchEvent(new Event("input", { bubbles: true }));
       mirror.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    // Force AngularJS digest so the model/view (including send button state) updates immediately.
+    // --- Force Angular digest + Ctrl pattern ---
     forceDigest(input, body);
   }
-  // Force AngularJS $apply / $digest so the model syncs after programmatic text insertion.
-  // Also directly sets the scope model value (critical for Android WebView where execCommand
-  // + input events do NOT propagate to the Angular model).
+  // Force AngularJS digest so the model/view (including send button state) updates immediately.
+  // Targets Telegram Web K patterns: Ctrl.draftText, Ctrl.send(), scope-level properties.
   function forceDigest(el, body) {
     try {
       if (typeof angular === "undefined") return;
       const elem = angular.element(el);
-      // Try to get the ngModel controller and set value through AngularJS API.
+      // ngModel controller approach (standard AngularJS)
       const ngCtrl = elem.controller("ngModel");
       if (ngCtrl) {
         const val = body || (typeof el.value === "string" ? el.value : (el.textContent || ""));
         if (val) { ngCtrl.$setViewValue(val); ngCtrl.$render(); }
       }
-      // Walk up to find a scope and set draft/text properties directly.
-      let scope = elem.scope() || elem.isolateScope();
-      if (!scope) {
-        const parent = el.closest("[ng-app],[ng-controller],.app-root,.App,.angular-app");
-        if (parent) scope = angular.element(parent).scope();
+      // Get scope — try multiple elements for best coverage
+      const scopeSources = [el, el.closest("tab-conversation"), el.closest("[ng-controller]"),
+        el.closest(".chat-input-wrapper"), el.closest(".new-message-wrapper"), document.body];
+      let scope = null;
+      for (const src of scopeSources) {
+        if (!src) continue;
+        try {
+          scope = angular.element(src).scope() || angular.element(src).isolateScope();
+          if (scope) break;
+        } catch { }
       }
-      // On Shad/Telegram Web, the composer model is often on a parent scope.
-      // Try to find and set the text property so Angular thinks there IS text to send.
+      if (!scope) return;
       const textVal = body || (typeof el.value === "string" ? el.value : (el.textContent || ""));
-      if (scope && textVal) {
-        // Walk up scope chain looking for a property that looks like draft text
-        let s = scope;
-        for (let d = 0; d < 8 && s; d++) {
-          const keys = Object.keys(s).filter(k => !k.startsWith("$") && typeof s[k] === "string");
-          for (const k of keys) {
-            if (/draft|text|message|input|composing/i.test(k)) {
-              try { s[k] = textVal; } catch {}
+      if (!textVal) return;
+      // Walk scope chain looking for Telegram Web K's Ctrl pattern and draft text properties
+      let s = scope;
+      for (let d = 0; d < 10 && s; d++) {
+        // --- Telegram Web K: $scope.Ctrl.draftText ---
+        if (s.Ctrl && typeof s.Ctrl === "object") {
+          const ctrl = s.Ctrl;
+          // Set draft text on Ctrl (Telegram Web K pattern)
+          for (const prop of ["draftText", "text", "draft", "message", "inputText", "newMessage", "value"]) {
+            if (prop in ctrl || typeof ctrl[prop] === "string" || ctrl[prop] === undefined || ctrl[prop] === null || ctrl[prop] === "") {
+              try { ctrl[prop] = textVal; } catch {}
             }
           }
-          // Also check nested objects
-          for (const k of keys) {
-            if (/draft|text|message|compos/i.test(k) && s[k] && typeof s[k] === "object") {
-              for (const sub of Object.keys(s[k])) {
-                if (/text|value|content|body/i.test(sub)) {
-                  try { s[k][sub] = textVal; } catch {}
-                }
+          // Also check Ctrl.draft (object pattern: Ctrl.draft.text)
+          if (ctrl.draft && typeof ctrl.draft === "object") {
+            for (const sub of ["text", "message", "body", "value", "content"]) {
+              if (sub in ctrl.draft) { try { ctrl.draft[sub] = textVal; } catch {} }
+            }
+          }
+        }
+        // --- Direct scope properties ---
+        for (const k of Object.keys(s)) {
+          if (k.startsWith("$") || k === "Ctrl") continue;
+          const v = s[k];
+          if ((typeof v === "string" || v === "" || v === null || v === undefined) &&
+              /draft|text|message|input|composing/i.test(k)) {
+            try { s[k] = textVal; } catch {}
+          }
+          // Nested objects with text-like properties
+          if (v && typeof v === "object" && !Array.isArray(v) && /draft|text|message|compos/i.test(k)) {
+            for (const sub of Object.keys(v)) {
+              if (/text|value|content|body|message/i.test(sub) && (typeof v[sub] === "string" || v[sub] === "" || v[sub] == null)) {
+                try { v[sub] = textVal; } catch {}
               }
             }
           }
-          s = s.$parent;
         }
+        // --- Check Ctrl.send() existence (we'll call it later from send()) ---
+        s = s.$parent;
       }
+      // Trigger $apply to run digest
       if (scope && !scope.$$phase && !scope.$root?.$$phase) {
-        scope.$apply();
+        try { scope.$apply(); } catch {}
       } else if (scope?.$root && !scope.$root.$$phase) {
-        scope.$root.$apply();
+        try { scope.$root.$apply(); } catch {}
       }
-    } catch { /* AngularJS may not be globally exposed */ }
+    } catch { }
     // Also try via injector on body
     try {
       if (typeof angular === "undefined") return;
       const inj = angular.element(document.body).injector();
       const $rootScope = inj && inj.get("$rootScope");
       if ($rootScope && !$rootScope.$$phase) $rootScope.$apply();
-    } catch { /* injector not accessible */ }
+    } catch { }
   }
   // Try to invoke the AngularJS send function directly (bypasses button tap entirely).
   function angularSend(input, btn) {
@@ -469,22 +503,35 @@
         } catch {}
       }
       const elem = angular.element(input);
-      // Walk up looking for a controller with a send method.
+      // Walk up looking for a controller with a send method (Telegram Web K uses Ctrl.send()).
       let current = elem;
-      for (let depth = 0; depth < 12 && current.length; depth++) {
+      for (let depth = 0; depth < 15 && current.length; depth++) {
         const scope = current.scope?.() || current.isolateScope?.();
         if (scope) {
+          // Telegram Web K pattern: scope.Ctrl.send()
+          if (scope.Ctrl && typeof scope.Ctrl.send === "function") {
+            try { scope.Ctrl.send(); return true; } catch {}
+          }
+          // Direct scope methods
           const fn = scope.send || scope.sendMessage || scope.submitMessage ||
             scope.onSend || scope.sendText || scope.sendMsg || scope.sendCurrentMessage;
-          if (typeof fn === "function") { fn.call(scope); return true; }
+          if (typeof fn === "function") { try { fn.call(scope); return true; } catch {} }
         }
         const ctrl = current.controller?.();
         if (ctrl) {
-          const fn = ctrl.send || ctrl.sendMessage || ctrl.submitMessage ||
-            ctrl.onSend || ctrl.sendText;
-          if (typeof fn === "function") { fn.call(ctrl); return true; }
+          if (typeof ctrl.send === "function") { try { ctrl.send(); return true; } catch {} }
+          const fn = ctrl.sendMessage || ctrl.submitMessage || ctrl.onSend || ctrl.sendText;
+          if (typeof fn === "function") { try { fn.call(ctrl); return true; } catch {} }
         }
         current = current.parent();
+      }
+      // Also try from the button's scope
+      if (btn) {
+        try {
+          const btnScope = angular.element(btn).scope();
+          if (btnScope?.Ctrl?.send) { btnScope.Ctrl.send(); return true; }
+          if (typeof btnScope?.send === "function") { btnScope.send(); return true; }
+        } catch {}
       }
     } catch { }
     return false;
@@ -644,16 +691,52 @@
     const ngSend = () => angularSend(input, findButton());
     const posTap = () => { const b = findSendByPosition(); if (b) tap(b); };
     const svcSend = () => serviceSend(body);
+    // Ctrl.send(): Telegram Web K pattern — find scope.Ctrl and call .send() directly
+    const ctrlSend = () => {
+      try {
+        if (typeof angular === "undefined") return;
+        const sources = [input, input.closest("tab-conversation"), input.closest(".chat-input-wrapper"),
+          input.closest(".new-message-wrapper"), findButton()];
+        for (const src of sources) {
+          if (!src) continue;
+          let s = angular.element(src).scope();
+          for (let d = 0; d < 10 && s; d++) {
+            if (s.Ctrl && typeof s.Ctrl.send === "function") {
+              // Make sure Ctrl has the text
+              for (const prop of ["draftText", "text", "draft", "message"]) {
+                if (prop in s.Ctrl) { try { s.Ctrl[prop] = body; } catch {} }
+              }
+              s.Ctrl.send();
+              return;
+            }
+            // Also check scope-level send
+            if (typeof s.send === "function") { s.send(); return; }
+            s = s.$parent;
+          }
+        }
+      } catch {}
+    };
     const triggers = mobile
-      ? [ngTrigger, tapSend, svcSend, enterSend, ngSend, posTap]
-      : [enterSend, ngTrigger, tapSend, svcSend, ngSend, posTap];
+      ? [ctrlSend, ngTrigger, tapSend, svcSend, enterSend, ngSend, posTap]
+      : [enterSend, ctrlSend, ngTrigger, tapSend, svcSend, ngSend, posTap];
     for (const run of triggers) {
       if (sent()) return done();
       run();
       if (await waitFor(sent, 2200)) return done();
       if (!draftValue(input)) return result("uncertain", "پیام ارسال شد، اما تأیید دقیق ممکن نشد. لطفاً در شاد بررسی کنید.");
     }
-    // If still not sent, try one more forceful approach: triggerHandler + native click
+    // If still not sent, try one more forceful approach: paste + Ctrl.send + triggerHandler
+    // Re-paste (Telegram Web K's paste handler directly updates its internal model)
+    input.focus();
+    try {
+      const dt2 = new DataTransfer();
+      dt2.setData("text/plain", body);
+      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt2 }));
+    } catch {}
+    await sleep(400);
+    ctrlSend();
+    await sleep(300);
+    if (await waitFor(sent, 1500)) return done();
     forceDigest(input, body);
     await sleep(300);
     const btn = findButton();
