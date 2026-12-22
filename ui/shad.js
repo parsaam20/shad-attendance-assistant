@@ -360,21 +360,29 @@
       input.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true,
         key: "Enter", code: "Enter", keyCode: 13, which: 13 })));
   }
-  // A full pointer/mouse "tap" — mobile Shad sends on tap of the send button, where a
-  // bare .click() or Enter often does nothing.
+  // A full touch + pointer + mouse "tap" — mobile Shad sends on a real tap sequence, where
+  // a bare .click() (and often Enter) does nothing.
   function tap(el) {
     if (!el) return;
     const r = el.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
     const hasPointer = typeof window.PointerEvent === "function";
-    const seq = hasPointer
-      ? [["pointerdown", window.PointerEvent], ["pointerup", window.PointerEvent]]
-      : [];
-    seq.push(["mousedown", MouseEvent], ["mouseup", MouseEvent], ["click", MouseEvent]);
-    for (const [type, Ctor] of seq) {
-      try { el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true })); }
-      catch { try { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 })); } catch { /* older engines */ } }
+    const hasTouch = typeof window.TouchEvent === "function";
+    const touch = () => {
+      try {
+        const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+        el.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, cancelable: true, touches: [t], targetTouches: [t], changedTouches: [t] }));
+        el.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true, touches: [], targetTouches: [], changedTouches: [t] }));
+      } catch { /* Touch API unavailable */ }
+    };
+    if (hasTouch) touch();
+    if (hasPointer) {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true }));
+      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 1, isPrimary: true }));
     }
+    el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+    el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 }));
     try { el.click(); } catch { /* click may be unavailable on non-HTMLElement */ }
   }
   // True once Shad switched its send button from microphone/record to send-arrow mode.
@@ -427,7 +435,9 @@
     await waitFor(() => inSendMode(ctx, input, body) || sent(), 1600);
     const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 0;
     const done = () => result("done", reply ? "پاسخ در گفت‌وگو ارسال شد." : "پیام حاضر ارسال شد.");
-    const findButton = () => sendCandidates(ctx).find(enabled);
+    const findButton = () => sendCandidates(ctx).find(enabled) ||
+      // Mobile Shad may render the send control outside the chat root; search the whole view.
+      sendCandidates({ root: document }).find(enabled);
     // Try send triggers, checking for the sent message after each. The order favours each
     // platform's reliable path: mobile taps the send button, desktop presses Enter.
     const tapSend = () => { const b = findButton(); if (b) tap(b); };

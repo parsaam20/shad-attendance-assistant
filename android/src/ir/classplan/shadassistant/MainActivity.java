@@ -249,6 +249,13 @@ public final class MainActivity extends Activity {
             case "saveKey": ai.save(args.getString("base"), args.getString("key")); return true;
             case "hasKey": return ai.has(args.getString("base"));
             case "forgetKey": ai.forget(); return true;
+            case "saveReport": {
+                java.io.File dir = getExternalFilesDir(null);
+                if (dir == null) dir = getFilesDir();
+                java.io.File f = new java.io.File(dir, "shad-dom-report.txt");
+                try (java.io.FileWriter w = new java.io.FileWriter(f)) { w.write(args.optString("text")); }
+                return f.getAbsolutePath();
+            }
             case "answer": return ai.answer(args);
             case "voiceQuestion":
                 if (!ai.has(args.getString("base"))) throw new AiClient.Display("کلید API این سرویس را وارد کنید.");

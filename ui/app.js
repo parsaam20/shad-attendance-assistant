@@ -507,16 +507,24 @@
         "تاریخ: " + new Date().toISOString() + "\n" +
         "این فایل را بدون تغییر برای پشتیبانی بفرستید.\n" +
         "----------------------------------------\n\n";
-      const blob = new Blob([header + (report || "(خالی)")], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "shad-dom-report.txt";
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      showNotice("فایل shad-dom-report.txt در پوشهٔ دانلودها ذخیره شد. همین فایل را برای پشتیبانی بفرستید.");
+      const full = header + (report || "(خالی)");
+      // Prefer the host app saving the file (works on Android where blob download is blocked).
+      let savedPath = null;
+      try { savedPath = await native("saveReport", { text: full }); } catch (e) { savedPath = null; }
+      if (savedPath) {
+        showNotice("گزارش ذخیره شد در: " + savedPath + " — همین فایل را برای پشتیبانی بفرستید.");
+      } else {
+        const blob = new Blob([full], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "shad-dom-report.txt";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showNotice("فایل shad-dom-report.txt در پوشهٔ دانلودها ذخیره شد. همین فایل را برای پشتیبانی بفرستید.");
+      }
     } catch (error) {
       showNotice("گرفتن گزارش ناموفق بود: " + error.message, true);
     } finally {

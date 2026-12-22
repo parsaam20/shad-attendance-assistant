@@ -278,6 +278,10 @@ namespace ShadAssistant
                 case "saveKey": ai.Save(Json.Get(args, "base"), Json.Get(args, "key")); return true;
                 case "hasKey": return ai.Has(Json.Get(args, "base"));
                 case "forgetKey": ai.Forget(); return true;
+                case "saveReport":
+                    var reportPath = Path.Combine(profile, "shad-dom-report.txt");
+                    File.WriteAllText(reportPath, Json.Get(args, "text"));
+                    return reportPath;
                 case "answer": return await ai.Answer(args);
                 case "voiceQuestion":
                     if (!ai.Has(Json.Get(args, "base"))) throw new DisplayException("کلید API این سرویس را وارد کنید.");
