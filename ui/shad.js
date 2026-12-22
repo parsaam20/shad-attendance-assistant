@@ -319,11 +319,13 @@
     // Unambiguous send controls first. Shad's button is .btn-send and also carries .record
     // (it toggles microphone/send), so .record must NOT be excluded here.
     const primary = all(ctx.root,
-      ".chat-input .btn-send,.btn-send-container .btn-send,[data-send-message],.send-button,.im_send_button")
+      ".chat-input .btn-send,.btn-send-container .btn-send,[data-send-message],.send-button,.im_send_button,button[class*=send],.send")
       .filter(el => !el.matches(bad));
     if (primary.length) return primary;
-    return all(ctx.root, ".chat-input button,.composer button,[aria-label*=ارسال]")
-      .filter(el => !el.matches(bad + ",.record,.is-record,.edit,.forward,.schedule"));
+    return all(ctx.root, ".chat-input button,.composer button,[aria-label*=ارسال],[title*=ارسال],button")
+      .filter(el => !el.matches(bad + ",.record,.is-record,.edit,.forward,.schedule") &&
+        /(^|[^a-z])send([^a-z]|$)|ارسال|submit/i.test((typeof el.className === "string" ? el.className : "") + " " +
+          (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "") + " " + shortText(el)));
   }
   // Put text into the Shad editor so its AngularJS model actually registers it.
   function typeInto(input, body) {
@@ -357,6 +359,23 @@
     ["keydown", "keypress", "keyup"].forEach(type =>
       input.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true,
         key: "Enter", code: "Enter", keyCode: 13, which: 13 })));
+  }
+  // A full pointer/mouse "tap" — mobile Shad sends on tap of the send button, where a
+  // bare .click() or Enter often does nothing.
+  function tap(el) {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const hasPointer = typeof window.PointerEvent === "function";
+    const seq = hasPointer
+      ? [["pointerdown", window.PointerEvent], ["pointerup", window.PointerEvent]]
+      : [];
+    seq.push(["mousedown", MouseEvent], ["mouseup", MouseEvent], ["click", MouseEvent]);
+    for (const [type, Ctor] of seq) {
+      try { el.dispatchEvent(new Ctor(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, pointerId: 1, isPrimary: true })); }
+      catch { try { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 })); } catch { /* older engines */ } }
+    }
+    try { el.click(); } catch { /* click may be unavailable on non-HTMLElement */ }
   }
   // True once Shad switched its send button from microphone/record to send-arrow mode.
   function inSendMode(ctx, input, body) {
@@ -406,22 +425,26 @@
     typeInto(input, body);
     // Let Shad's editor model settle and the send button switch out of microphone mode.
     await waitFor(() => inSendMode(ctx, input, body) || sent(), 1600);
-    // Primary send: Enter (Telegram/Shad sends on Enter even when the icon is slow to update).
-    pressEnter(input);
-    if (await waitFor(sent, 2200)) {
-      return result("done", reply ? "پاسخ در گفت‌وگو ارسال شد." : "پیام حاضر ارسال شد.");
+    const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 0;
+    const done = () => result("done", reply ? "پاسخ در گفت‌وگو ارسال شد." : "پیام حاضر ارسال شد.");
+    const findButton = () => sendCandidates(ctx).find(enabled);
+    // Try send triggers, checking for the sent message after each. The order favours each
+    // platform's reliable path: mobile taps the send button, desktop presses Enter.
+    const tapSend = () => { const b = findButton(); if (b) tap(b); };
+    const enterSend = () => { input.focus(); pressEnter(input); };
+    const triggers = mobile ? [tapSend, enterSend] : [enterSend, tapSend];
+    for (const run of triggers) {
+      if (sent()) return done();
+      run();
+      if (await waitFor(sent, 2000)) return done();
+      // Composer cleared => a send very likely happened; do not risk a duplicate.
+      if (!draftValue(input)) return result("uncertain", "پیام ارسال شد، اما تأیید دقیق ممکن نشد. لطفاً در شاد بررسی کنید.");
     }
-    // If Enter cleared the box, a send was very likely triggered — do not risk a duplicate.
-    if (!draftValue(input)) {
-      return result("uncertain", "پیام ارسال شد، اما تأیید دقیق ممکن نشد. لطفاً در شاد بررسی کنید.");
-    }
-    // Secondary send: click the button once it is enabled and in send-arrow mode.
-    const button = await waitFor(() => inSendMode(ctx, input, body) && sendCandidates(ctx).find(enabled), 1400);
+    // Last resort: a plain click on the send button.
+    const button = findButton();
     if (button) {
       button.click();
-      if (await waitFor(sent, 3200)) {
-        return result("done", reply ? "پاسخ در گفت‌وگو ارسال شد." : "پیام حاضر ارسال شد.");
-      }
+      if (await waitFor(sent, 2600)) return done();
       return result("uncertain", "دکمهٔ ارسال زده شد. نتیجه را در شاد بررسی کنید.");
     }
     clearDraft(input, body, group);
