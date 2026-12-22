@@ -378,24 +378,52 @@
       mirror.dispatchEvent(new Event("change", { bubbles: true }));
     }
     // Force AngularJS digest so the model/view (including send button state) updates immediately.
-    forceDigest(input);
+    forceDigest(input, body);
   }
   // Force AngularJS $apply / $digest so the model syncs after programmatic text insertion.
-  function forceDigest(el) {
+  // Also directly sets the scope model value (critical for Android WebView where execCommand
+  // + input events do NOT propagate to the Angular model).
+  function forceDigest(el, body) {
     try {
       if (typeof angular === "undefined") return;
       const elem = angular.element(el);
       // Try to get the ngModel controller and set value through AngularJS API.
       const ngCtrl = elem.controller("ngModel");
       if (ngCtrl) {
-        const val = typeof el.value === "string" ? el.value : (el.textContent || "");
+        const val = body || (typeof el.value === "string" ? el.value : (el.textContent || ""));
         if (val) { ngCtrl.$setViewValue(val); ngCtrl.$render(); }
       }
-      // Walk up to find a scope and force $apply.
+      // Walk up to find a scope and set draft/text properties directly.
       let scope = elem.scope() || elem.isolateScope();
       if (!scope) {
         const parent = el.closest("[ng-app],[ng-controller],.app-root,.App,.angular-app");
         if (parent) scope = angular.element(parent).scope();
+      }
+      // On Shad/Telegram Web, the composer model is often on a parent scope.
+      // Try to find and set the text property so Angular thinks there IS text to send.
+      const textVal = body || (typeof el.value === "string" ? el.value : (el.textContent || ""));
+      if (scope && textVal) {
+        // Walk up scope chain looking for a property that looks like draft text
+        let s = scope;
+        for (let d = 0; d < 8 && s; d++) {
+          const keys = Object.keys(s).filter(k => !k.startsWith("$") && typeof s[k] === "string");
+          for (const k of keys) {
+            if (/draft|text|message|input|composing/i.test(k)) {
+              try { s[k] = textVal; } catch {}
+            }
+          }
+          // Also check nested objects
+          for (const k of keys) {
+            if (/draft|text|message|compos/i.test(k) && s[k] && typeof s[k] === "object") {
+              for (const sub of Object.keys(s[k])) {
+                if (/text|value|content|body/i.test(sub)) {
+                  try { s[k][sub] = textVal; } catch {}
+                }
+              }
+            }
+          }
+          s = s.$parent;
+        }
       }
       if (scope && !scope.$$phase && !scope.$root?.$$phase) {
         scope.$apply();
@@ -412,17 +440,30 @@
     } catch { /* injector not accessible */ }
   }
   // Try to invoke the AngularJS send function directly (bypasses button tap entirely).
-  function angularSend(input) {
+  function angularSend(input, btn) {
     try {
       if (typeof angular === "undefined") return false;
+      // KEY FIX: triggerHandler invokes the element's ng-click handler directly,
+      // without needing a trusted/native event. This is how Angular apps respond to
+      // programmatic sends in WebView where synthetic events are ignored.
+      if (btn) {
+        try { angular.element(btn).triggerHandler("click"); } catch {}
+        try { angular.element(btn).triggerHandler("tap"); } catch {}
+        // Evaluate the ng-click expression directly on the element's scope.
+        try {
+          const expr = btn.getAttribute("ng-click") || btn.getAttribute("data-ng-click");
+          const s = angular.element(btn).scope();
+          if (expr && s && !s.$$phase) { s.$eval(expr); s.$apply(); return true; }
+        } catch {}
+      }
       const elem = angular.element(input);
       // Walk up looking for a controller with a send method.
       let current = elem;
-      for (let depth = 0; depth < 10 && current.length; depth++) {
+      for (let depth = 0; depth < 12 && current.length; depth++) {
         const scope = current.scope?.() || current.isolateScope?.();
         if (scope) {
           const fn = scope.send || scope.sendMessage || scope.submitMessage ||
-            scope.onSend || scope.sendText || scope.sendMsg;
+            scope.onSend || scope.sendText || scope.sendMsg || scope.sendCurrentMessage;
           if (typeof fn === "function") { fn.call(scope); return true; }
         }
         const ctrl = current.controller?.();
@@ -537,7 +578,7 @@
     for (let i = 0; i < 5 && !inSendMode(ctx, input, body) && !sent(); i++) {
       input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
       input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) }));
-      forceDigest(input);
+      forceDigest(input, body);
       await sleep(200);
     }
     await waitFor(() => inSendMode(ctx, input, body) || sent(), 1800);
@@ -546,27 +587,30 @@
     const findButton = () => sendCandidates(ctx).find(enabled) ||
       sendCandidates({ root: document }).find(enabled) ||
       findSendByPosition();
-    // Strategy order: mobile → tap button, Enter, angularSend, position tap.
+    // Strategy order: mobile → triggerHandler (Angular native), tap button, Enter, angularSend, position tap.
     //                desktop → Enter, tap button, angularSend.
+    const ngTrigger = () => { const b = findButton(); if (b) angularSend(input, b); };
     const tapSend = () => { const b = findButton(); if (b) tap(b); };
     const enterSend = () => { input.focus(); pressEnter(input); };
-    const ngSend = () => angularSend(input);
+    const ngSend = () => angularSend(input, findButton());
     const posTap = () => { const b = findSendByPosition(); if (b) tap(b); };
     const triggers = mobile
-      ? [tapSend, enterSend, ngSend, posTap]
-      : [enterSend, tapSend, ngSend, posTap];
+      ? [ngTrigger, tapSend, enterSend, ngSend, posTap]
+      : [enterSend, ngTrigger, tapSend, ngSend, posTap];
     for (const run of triggers) {
       if (sent()) return done();
       run();
       if (await waitFor(sent, 2200)) return done();
       if (!draftValue(input)) return result("uncertain", "پیام ارسال شد، اما تأیید دقیق ممکن نشد. لطفاً در شاد بررسی کنید.");
     }
-    // If still not sent, try one more forceful approach: dispatch a native click on the button
-    // after a forced digest, then try all buttons in the composer area.
-    forceDigest(input);
+    // If still not sent, try one more forceful approach: triggerHandler + native click
+    forceDigest(input, body);
     await sleep(300);
     const btn = findButton();
     if (btn) {
+      // triggerHandler invokes ng-click without needing a trusted event
+      try { if (typeof angular !== "undefined") angular.element(btn).triggerHandler("click"); } catch {}
+      if (await waitFor(sent, 1500)) return done();
       btn.click();
       if (await waitFor(sent, 2600)) return done();
       return result("uncertain", "دکمهٔ ارسال زده شد. نتیجه را در شاد بررسی کنید.");
