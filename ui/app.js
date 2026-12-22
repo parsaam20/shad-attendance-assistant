@@ -508,23 +508,16 @@
         "این فایل را بدون تغییر برای پشتیبانی بفرستید.\n" +
         "----------------------------------------\n\n";
       const full = header + (report || "(خالی)");
+      // Compact on-screen summary so the structure can be read from a phone screenshot.
+      const lines = (report || "").split("\n");
+      const grab = (re, n) => lines.filter(l => re.test(l)).slice(0, n).map(l => l.trim()).join(" | ");
+      const summary = "COMPOSER> " + (grab(/composer\(\):/, 1) || "-") +
+        " # SEND> " + (grab(/^\s*SEND /, 3) || "-") +
+        " # POLL> " + (grab(/^\s*POLL /, 2) || "-");
       // Prefer the host app saving the file (works on Android where blob download is blocked).
       let savedPath = null;
       try { savedPath = await native("saveReport", { text: full }); } catch (e) { savedPath = null; }
-      if (savedPath) {
-        showNotice("گزارش ذخیره شد در: " + savedPath + " — همین فایل را برای پشتیبانی بفرستید.");
-      } else {
-        const blob = new Blob([full], { type: "text/plain;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "shad-dom-report.txt";
-        document.body.append(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        showNotice("فایل shad-dom-report.txt در پوشهٔ دانلودها ذخیره شد. همین فایل را برای پشتیبانی بفرستید.");
-      }
+      showNotice("عیب‌یابی: " + summary + (savedPath ? ("  ||  فایل: " + savedPath) : ""));
     } catch (error) {
       showNotice("گرفتن گزارش ناموفق بود: " + error.message, true);
     } finally {

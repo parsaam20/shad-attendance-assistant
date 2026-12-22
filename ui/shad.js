@@ -302,14 +302,21 @@
       ".chat-input [contenteditable=true][role=textbox]," +
       ".im_send_panel .composer_rich_textarea[contenteditable=true]," +
       ".composer_rich_textarea[contenteditable=true]," +
-      ".chat-input textarea");
+      ".chat-input textarea," +
+      ".composer textarea,.composer__input textarea,.field textarea," +
+      ".composer [contenteditable=true],.composer__input [contenteditable=true]");
     const fromKnown = known.find(el => !hidden(el));
     if (fromKnown) return fromKnown;
     // Fallback: any visible editable field that lives inside the message-send region of this chat.
-    const candidates = all(scope, "[contenteditable=true],textarea,[role=textbox]")
+    const candidates = all(scope, "[contenteditable=true],textarea,[role=textbox],input[type=text]")
       .filter(el => !hidden(el) && sized(el) &&
-        el.closest(".chat-input,.im_send_panel,.im-send-wrapper,.send-form,.composer,[class*=send],[class*=composer]"));
-    return candidates[0] || null;
+        el.closest(".chat-input,.im_send_panel,.im-send-wrapper,.send-form,.composer,.composer__input,.field,[class*=send],[class*=composer],[class*=input]"));
+    if (candidates[0]) return candidates[0];
+    // Mobile fallback: any visible textarea/input in the lower 25% of the screen (chat footer area).
+    const vh = window.innerHeight;
+    const mobileInput = all(document, "textarea,[contenteditable=true],input[type=text]")
+      .find(el => { const r = el.getBoundingClientRect(); return !hidden(el) && sized(el) && r.top > vh * 0.7; });
+    return mobileInput || null;
   }
   function sendCandidates(ctx) {
     // Controls that are never the plain "send text" button in Shad / Telegram Web.
@@ -319,13 +326,19 @@
     // Unambiguous send controls first. Shad's button is .btn-send and also carries .record
     // (it toggles microphone/send), so .record must NOT be excluded here.
     const primary = all(ctx.root,
-      ".chat-input .btn-send,.btn-send-container .btn-send,[data-send-message],.send-button,.im_send_button,button[class*=send],.send")
+      ".chat-input .btn-send,.btn-send-container .btn-send,[data-send-message]," +
+      ".send-button,.im_send_button,button[class*=send],.send," +
+      ".composer__send button,.composer button.send,.circle-button.ripple[aria-label]")
       .filter(el => !el.matches(bad));
     if (primary.length) return primary;
-    return all(ctx.root, ".chat-input button,.composer button,[aria-label*=ارسال],[title*=ارسال],button")
-      .filter(el => !el.matches(bad + ",.record,.is-record,.edit,.forward,.schedule") &&
-        /(^|[^a-z])send([^a-z]|$)|ارسال|submit/i.test((typeof el.className === "string" ? el.className : "") + " " +
-          (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "") + " " + shortText(el)));
+    // Broader search including mobile-specific selectors.
+    return all(ctx.root, ".chat-input button,.composer button,.composer__send button," +
+      "[aria-label*=ارسال],[title*=ارسال],button[class*=circle],button")
+      .filter(el => !el.matches(bad + ",.edit,.forward,.schedule") &&
+        (/(^|[^a-z])send([^a-z]|$)|ارسال|submit|circle-button/i.test((typeof el.className === "string" ? el.className : "") + " " +
+          (el.getAttribute("aria-label") || "") + " " + (el.getAttribute("title") || "") + " " + shortText(el)) ||
+         // Also match buttons that contain a send-like SVG/icon
+         el.querySelector("svg[class*=send],svg[class*=arrow],i[class*=send],[class*=rbico-send],[class*=ic_send]")));
   }
   // Put text into the Shad editor so its AngularJS model actually registers it.
   function typeInto(input, body) {
@@ -341,19 +354,108 @@
     let inserted = false;
     try { inserted = document.execCommand("insertText", false, body); } catch { inserted = false; }
     if (!inserted || !draftValue(input)) {
-      if (typeof input.value === "string") input.value = body;
-      else input.textContent = body;
+      // Use native value setter to bypass any framework-attached property setters
+      if (typeof input.value === "string") {
+        try {
+          const proto = input instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+          if (setter) setter.call(input, body);
+          else input.value = body;
+        } catch { input.value = body; }
+      } else {
+        input.textContent = body;
+      }
     }
     input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
     input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) }));
     // Shad also mirrors the rich editor into a hidden ng-model textarea; sync it too.
     const mirror = input.parentElement?.querySelector("textarea") ||
-      input.closest(".chat-input")?.querySelector("textarea[name],textarea");
+      input.closest(".chat-input,.composer,.im_send_panel,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
     if (mirror && typeof mirror.value === "string") {
       mirror.value = body;
       mirror.dispatchEvent(new Event("input", { bubbles: true }));
       mirror.dispatchEvent(new Event("change", { bubbles: true }));
     }
+    // Force AngularJS digest so the model/view (including send button state) updates immediately.
+    forceDigest(input);
+  }
+  // Force AngularJS $apply / $digest so the model syncs after programmatic text insertion.
+  function forceDigest(el) {
+    try {
+      if (typeof angular === "undefined") return;
+      const elem = angular.element(el);
+      // Try to get the ngModel controller and set value through AngularJS API.
+      const ngCtrl = elem.controller("ngModel");
+      if (ngCtrl) {
+        const val = typeof el.value === "string" ? el.value : (el.textContent || "");
+        if (val) { ngCtrl.$setViewValue(val); ngCtrl.$render(); }
+      }
+      // Walk up to find a scope and force $apply.
+      let scope = elem.scope() || elem.isolateScope();
+      if (!scope) {
+        const parent = el.closest("[ng-app],[ng-controller],.app-root,.App,.angular-app");
+        if (parent) scope = angular.element(parent).scope();
+      }
+      if (scope && !scope.$$phase && !scope.$root?.$$phase) {
+        scope.$apply();
+      } else if (scope?.$root && !scope.$root.$$phase) {
+        scope.$root.$apply();
+      }
+    } catch { /* AngularJS may not be globally exposed */ }
+    // Also try via injector on body
+    try {
+      if (typeof angular === "undefined") return;
+      const inj = angular.element(document.body).injector();
+      const $rootScope = inj && inj.get("$rootScope");
+      if ($rootScope && !$rootScope.$$phase) $rootScope.$apply();
+    } catch { /* injector not accessible */ }
+  }
+  // Try to invoke the AngularJS send function directly (bypasses button tap entirely).
+  function angularSend(input) {
+    try {
+      if (typeof angular === "undefined") return false;
+      const elem = angular.element(input);
+      // Walk up looking for a controller with a send method.
+      let current = elem;
+      for (let depth = 0; depth < 10 && current.length; depth++) {
+        const scope = current.scope?.() || current.isolateScope?.();
+        if (scope) {
+          const fn = scope.send || scope.sendMessage || scope.submitMessage ||
+            scope.onSend || scope.sendText || scope.sendMsg;
+          if (typeof fn === "function") { fn.call(scope); return true; }
+        }
+        const ctrl = current.controller?.();
+        if (ctrl) {
+          const fn = ctrl.send || ctrl.sendMessage || ctrl.submitMessage ||
+            ctrl.onSend || ctrl.sendText;
+          if (typeof fn === "function") { fn.call(ctrl); return true; }
+        }
+        current = current.parent();
+      }
+    } catch { }
+    return false;
+  }
+  // Find the send button by its expected position (bottom-right corner of viewport).
+  function findSendByPosition() {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    // Telegram Web A mobile: send button is ~30-50px from bottom-right.
+    const pts = [
+      [vw - 28, vh - 28], [vw - 35, vh - 35], [vw - 22, vh - 40],
+      [vw - 45, vh - 25], [vw - 30, vh - 50], [vw - 50, vh - 45]
+    ];
+    for (const [x, y] of pts) {
+      const el = document.elementFromPoint(x, y);
+      if (!el) continue;
+      const btn = el.closest("button,[role=button],a.btn,.send,.send-button,.circle-button") || el;
+      if (btn && enabled(btn) && (btn.tagName === "BUTTON" || btn.getAttribute("role") === "button" ||
+          /send|ارسال|circle|submit/i.test(btn.className || "") ||
+          btn.querySelector("svg,path,i,[class*=send],[class*=arrow],[class*=plane]") ||
+          /▶|➤|➔|↑|⬆/.test(text(btn)))) {
+        return btn;
+      }
+    }
+    return null;
   }
   function pressEnter(input) {
     ["keydown", "keypress", "keyup"].forEach(type =>
@@ -431,34 +533,50 @@
         core.words(messageText(message)) === core.words(body));
     };
     typeInto(input, body);
-    // Let Shad's editor model settle and the send button switch out of microphone mode.
-    await waitFor(() => inSendMode(ctx, input, body) || sent(), 1600);
+    // Re-dispatch input events until Angular model syncs (button switches to send mode).
+    for (let i = 0; i < 5 && !inSendMode(ctx, input, body) && !sent(); i++) {
+      input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
+      input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) }));
+      forceDigest(input);
+      await sleep(200);
+    }
+    await waitFor(() => inSendMode(ctx, input, body) || sent(), 1800);
     const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 0;
     const done = () => result("done", reply ? "پاسخ در گفت‌وگو ارسال شد." : "پیام حاضر ارسال شد.");
     const findButton = () => sendCandidates(ctx).find(enabled) ||
-      // Mobile Shad may render the send control outside the chat root; search the whole view.
-      sendCandidates({ root: document }).find(enabled);
-    // Try send triggers, checking for the sent message after each. The order favours each
-    // platform's reliable path: mobile taps the send button, desktop presses Enter.
+      sendCandidates({ root: document }).find(enabled) ||
+      findSendByPosition();
+    // Strategy order: mobile → tap button, Enter, angularSend, position tap.
+    //                desktop → Enter, tap button, angularSend.
     const tapSend = () => { const b = findButton(); if (b) tap(b); };
     const enterSend = () => { input.focus(); pressEnter(input); };
-    const triggers = mobile ? [tapSend, enterSend] : [enterSend, tapSend];
+    const ngSend = () => angularSend(input);
+    const posTap = () => { const b = findSendByPosition(); if (b) tap(b); };
+    const triggers = mobile
+      ? [tapSend, enterSend, ngSend, posTap]
+      : [enterSend, tapSend, ngSend, posTap];
     for (const run of triggers) {
       if (sent()) return done();
       run();
-      if (await waitFor(sent, 2000)) return done();
-      // Composer cleared => a send very likely happened; do not risk a duplicate.
+      if (await waitFor(sent, 2200)) return done();
       if (!draftValue(input)) return result("uncertain", "پیام ارسال شد، اما تأیید دقیق ممکن نشد. لطفاً در شاد بررسی کنید.");
     }
-    // Last resort: a plain click on the send button.
-    const button = findButton();
-    if (button) {
-      button.click();
+    // If still not sent, try one more forceful approach: dispatch a native click on the button
+    // after a forced digest, then try all buttons in the composer area.
+    forceDigest(input);
+    await sleep(300);
+    const btn = findButton();
+    if (btn) {
+      btn.click();
       if (await waitFor(sent, 2600)) return done();
       return result("uncertain", "دکمهٔ ارسال زده شد. نتیجه را در شاد بررسی کنید.");
     }
+    // Absolute last: click every button near the input area
+    const nearby = all(document, "button")
+      .filter(b => { const r = b.getBoundingClientRect(); return r.bottom > window.innerHeight - 120 && r.right > window.innerWidth - 120; });
+    for (const b of nearby) { tap(b); if (await waitFor(sent, 1200)) return done(); }
     clearDraft(input, body, group);
-    return result("retry", "دکمهٔ ارسال پیام در شاد آماده نبود.");
+    return result("retry", "دکمهٔ ارسال پیام در شاد آماده نبود یا پیدا نشد.");
   }
   function mediaFor(message, group, id) {
     const owns = audio => audio.dataset.mid === id && (!group.peer || audio.dataset.peerId === group.peer);
