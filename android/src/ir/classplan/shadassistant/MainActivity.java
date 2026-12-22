@@ -6,8 +6,11 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
@@ -255,6 +258,39 @@ public final class MainActivity extends Activity {
                 java.io.File f = new java.io.File(dir, "shad-dom-report.txt");
                 try (java.io.FileWriter w = new java.io.FileWriter(f)) { w.write(args.optString("text")); }
                 return f.getAbsolutePath();
+            }
+            case "nativeEnter": {
+                main.post(() -> {
+                    shad.requestFocus();
+                    // Focus the composer inside the web page before dispatching Enter
+                    shad.evaluateJavascript(
+                        "var c=document.querySelector('.composer_rich_textarea,[contenteditable=true]');if(c)c.focus();",
+                        null);
+                    // Small delay to ensure focus settles, then native trusted Enter
+                    main.postDelayed(() -> {
+                        long now = SystemClock.uptimeMillis();
+                        shad.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                            KeyEvent.KEYCODE_ENTER, 0));
+                        shad.dispatchKeyEvent(new KeyEvent(now + 10, now + 60, KeyEvent.ACTION_UP,
+                            KeyEvent.KEYCODE_ENTER, 0));
+                    }, 150);
+                });
+                return true;
+            }
+            case "nativeTap": {
+                int x = args.getInt("x");
+                int y = args.getInt("y");
+                main.post(() -> {
+                    shad.requestFocus();
+                    long now = SystemClock.uptimeMillis();
+                    MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 1);
+                    MotionEvent up = MotionEvent.obtain(now, now + 80, MotionEvent.ACTION_UP, x, y, 1);
+                    shad.dispatchTouchEvent(down);
+                    shad.dispatchTouchEvent(up);
+                    down.recycle();
+                    up.recycle();
+                });
+                return true;
             }
             case "answer": return ai.answer(args);
             case "voiceQuestion":

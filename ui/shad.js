@@ -28,7 +28,7 @@
   const shortText = (el, limit = 140) => text(el).replace(/\s+/g, " ").slice(0, limit);
   const isOwn = el => el.matches(".is-out,.outgoing,.own,.im_message_out,[data-outgoing=true]");
   const enabled = el => visible(el) && !el.matches(":disabled,[aria-disabled=true],.disabled");
-  const result = (state, note) => ({ state, note });
+  const result = (state, note, data) => ({ state, note, data: data || null });
 
   function rowTitle(row) {
     return shortText(row.querySelector(".peer-title,.dialog-title,.im_dialog_peer_name,.peer_name,.row-title"));
@@ -752,6 +752,13 @@
     const nearby = all(document, "button")
       .filter(b => { const r = b.getBoundingClientRect(); return r.bottom > window.innerHeight - 120 && r.right > window.innerWidth - 120; });
     for (const b of nearby) { tap(b); if (await waitFor(sent, 1200)) return done(); }
+    // If text is still in DOM but not sent, signal app.js to use native Enter/Tap (Android WebView trusted events)
+    if (draftValue(input) && core.words(draftValue(input)) === core.words(body)) {
+      const btn = findButton();
+      const r = btn ? btn.getBoundingClientRect() : null;
+      return result("native", "متن آماده است، ارسال native لازم است.",
+        r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null);
+    }
     clearDraft(input, body, group);
     return result("retry", "دکمهٔ ارسال پیام در شاد آماده نبود یا پیدا نشد.");
   }
@@ -889,6 +896,14 @@
       return { state, id };
     },
     vote, send, audio,
+    checkSent: ({ group, body, after }) => {
+      const ctx = checked(group);
+      const found = bubbles(ctx).slice(-18).some(message => isOwn(message) &&
+        !message.matches(".is-sending,.is-error,.is-failed") &&
+        core.words(messageText(message)) === core.words(body) &&
+        timeOf(message) >= (after || 0));
+      return { sent: found };
+    },
     messages: ({ group, minTime }) => readMessages(checked(group), minTime)
   };
   window.__shadAssist = Object.freeze({

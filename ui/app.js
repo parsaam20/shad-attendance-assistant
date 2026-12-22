@@ -389,7 +389,29 @@
     if (!canSend()) return;
     const attendanceName = (classroom.attendanceName || state.profile.attendanceName || "").trim();
     const attendanceBody = attendanceName ? ("سلام  " + attendanceName + " - حاضر") : "حاضر";
-    display(await once(key, title, () => remote("send", { group, body: attendanceBody, after: range.textStart })));
+    const sendResult = await once(key, title, () => remote("send", { group, body: attendanceBody, after: range.textStart }));
+    display(sendResult);
+    // If shad.js returned "native" state, use Android native trusted events
+    if (sendResult.state === "native") {
+      if (!canSend()) return;
+      await native("nativeEnter").catch(() => {});
+      await new Promise(r => setTimeout(r, 1800));
+      if (state.attempts[key] === "done") return;
+      // Still not sent? Try native tap on the button position
+      if (sendResult.data && sendResult.data.x) {
+        await native("nativeTap", sendResult.data).catch(() => {});
+        await new Promise(r => setTimeout(r, 1800));
+      }
+      // Final check
+      const verify = await remote("checkSent", { group, body: attendanceBody, after: range.textStart }).catch(() => null);
+      if (verify?.sent) {
+        remember(key, "done");
+        record(title, "پیام حاضر ارسال شد (native).");
+        showNotice(title + " · پیام حاضر ارسال شد.");
+      } else {
+        record(title, "ارسال native هم نتیجه نداد. لطفاً در شاد بررسی کنید.");
+      }
+    }
   }
   function answerText(response) {
     const answer = (typeof response === "string" ? response : "")
