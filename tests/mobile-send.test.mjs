@@ -79,9 +79,15 @@ ok("group captured", group.title.includes("105"), JSON.stringify(group));
 await run("open", { group });
 
 const s = await run("send", { group, body: "سلام  الياس ذاکری - حاضر", after: Date.now() - 60000 });
-ok("mobile: send done", s.state === "done", JSON.stringify(s));
-ok("mobile: tapped send button produced message", sent === 1, "sent=" + sent);
-ok("mobile: message text matches", sent === 1 && document.querySelector(".bubble.is-out [rb-copyable]").textContent === "سلام  الياس ذاکری - حاضر");
+// NEW mobile contract: shad.js syncs the model and hands off a NATIVE trusted tap to the host.
+ok("mobile: send returns native handoff", s.state === "native", JSON.stringify(s));
+ok("mobile: native carries body", s.data && s.data.body === "سلام  الياس ذاکری - حاضر", JSON.stringify(s.data));
+ok("mobile: native has button coords + dpr", s.data && s.data.x > 0 && s.data.y > 0 && s.data.dpr >= 1, JSON.stringify(s.data));
+ok("mobile: composer text kept for native tap", composer.textContent.trim() === "سلام  الياس ذاکری - حاضر", composer.textContent);
+// Simulate the host's native trusted tap on the send button (what MainActivity does).
+sendBtn.click();
+ok("mobile: host native tap sends message", sent === 1, "sent=" + sent);
+ok("mobile: sent text matches", sent === 1 && document.querySelector(".bubble.is-out [rb-copyable]").textContent === "سلام  الياس ذاکری - حاضر");
 
 console.log(`\nRESULT: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

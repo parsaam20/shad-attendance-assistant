@@ -391,33 +391,38 @@
     const attendanceBody = attendanceName ? ("سلام  " + attendanceName + " - حاضر") : "حاضر";
     const sendResult = await once(key, title, () => remote("send", { group, body: attendanceBody, after: range.textStart }));
     display(sendResult);
-    // If shad.js returned "native" state, use Android native trusted events
+    // If shad.js returned "native" state, use a NATIVE trusted tap on the send button (Android).
     if (sendResult.state === "native") {
       if (!canSend()) return;
-      // Trusted per-character typing + Enter (syncs Telegram Web K model on Android WebView).
       const d = sendResult.data || {};
-      await native("nativeType", { text: d.body || attendanceBody }).catch(() => {});
-      await new Promise(r => setTimeout(r, 2200));
-      const verify = await remote("checkSent", { group, body: attendanceBody, after: range.textStart }).catch(() => null);
-      if (verify?.sent) {
+      // CRITICAL (verified on device): the WebView ignores native dispatchTouchEvent while it is
+      // behind the schedule UI. Bring Shad to the front before the native tap.
+      await shadView(true);
+      await new Promise(r => setTimeout(r, 400));
+      const tapSend = async () => {
+        if (d.x && d.y) await native("nativeTap", { x: d.x, y: d.y, dpr: d.dpr || 1 }).catch(() => {});
+        await new Promise(r => setTimeout(r, 1600));
+        return (await remote("checkSent", { group, body: attendanceBody, after: range.textStart }).catch(() => null))?.sent;
+      };
+      // Primary: native trusted tap on the send button.
+      if (await tapSend()) {
         remember(key, "done");
-        record(title, "پیام حاضر ارسال شد (native type).");
+        record(title, "پیام حاضر ارسال شد (تپ native).");
         showNotice(title + " · پیام حاضر ارسال شد.");
+        shadView(false);
         return;
       }
-      // Fallback: native Enter then native tap on the button.
+      // Fallback: native Enter, then tap again.
       await native("nativeEnter").catch(() => {});
-      await new Promise(r => setTimeout(r, 1500));
-      if (d.x && d.y) await native("nativeTap", { x: d.x, y: d.y }).catch(() => {});
-      await new Promise(r => setTimeout(r, 1500));
-      const verify2 = await remote("checkSent", { group, body: attendanceBody, after: range.textStart }).catch(() => null);
-      if (verify2?.sent) {
+      await new Promise(r => setTimeout(r, 1200));
+      if (await tapSend()) {
         remember(key, "done");
         record(title, "پیام حاضر ارسال شد (native).");
         showNotice(title + " · پیام حاضر ارسال شد.");
       } else {
         record(title, "ارسال native هم نتیجه نداد. لطفاً در شاد بررسی کنید.");
       }
+      shadView(false);
     }
   }
   function answerText(response) {

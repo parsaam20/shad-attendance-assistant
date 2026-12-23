@@ -66,6 +66,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        // Enable WebView remote debugging for diagnostics (chrome://inspect / CDP).
+        WebView.setWebContentsDebuggingEnabled(true);
         getWindow().setStatusBarColor(Color.rgb(21, 59, 51));
         getWindow().setNavigationBarColor(Color.rgb(21, 59, 51));
         ai = new AiClient(this);
@@ -277,44 +279,19 @@ public final class MainActivity extends Activity {
                 });
                 return true;
             }
-            case "nativeType": {
-                // Reliable Android path: put text on the clipboard, focus+clear the composer,
-                // then dispatch a TRUSTED Ctrl+V (paste) followed by Enter. Telegram Web K syncs
-                // its model on paste, so the send button activates and Enter submits.
-                String text = args.optString("text", "");
-                main.post(() -> {
-                    android.content.ClipboardManager cm =
-                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("shad", text));
-                    shad.requestFocus();
-                    shad.evaluateJavascript(
-                        "var c=document.querySelector('.composer_rich_textarea,[contenteditable=true]');if(c){c.focus();c.textContent='';}",
-                        null);
-                    main.postDelayed(() -> {
-                        long now = SystemClock.uptimeMillis();
-                        shad.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
-                            KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON));
-                        shad.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
-                            KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON));
-                        main.postDelayed(() -> {
-                            long t2 = SystemClock.uptimeMillis();
-                            shad.dispatchKeyEvent(new KeyEvent(t2, t2, KeyEvent.ACTION_DOWN,
-                                KeyEvent.KEYCODE_ENTER, 0));
-                            shad.dispatchKeyEvent(new KeyEvent(t2, t2 + 10, KeyEvent.ACTION_UP,
-                                KeyEvent.KEYCODE_ENTER, 0));
-                        }, 500);
-                    }, 300);
-                });
-                return true;
-            }
             case "nativeTap": {
-                int x = args.getInt("x");
-                int y = args.getInt("y");
+                // CSS coordinates from the page → device pixels (× dpr), then a real trusted
+                // touch down+up dispatched straight to the Shad WebView (bypasses z-order).
+                int cx = args.getInt("x");
+                int cy = args.getInt("y");
+                double dpr = args.optDouble("dpr", getResources().getDisplayMetrics().density);
                 main.post(() -> {
                     shad.requestFocus();
+                    float x = (float) (cx * dpr);
+                    float y = (float) (cy * dpr);
                     long now = SystemClock.uptimeMillis();
                     MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 1);
-                    MotionEvent up = MotionEvent.obtain(now, now + 80, MotionEvent.ACTION_UP, x, y, 1);
+                    MotionEvent up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 1);
                     shad.dispatchTouchEvent(down);
                     shad.dispatchTouchEvent(up);
                     down.recycle();

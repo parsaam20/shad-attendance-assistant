@@ -344,10 +344,11 @@
   // On Android WebView, Telegram Web listens for composition events (not just input),
   // because real mobile typing goes through the IME/composition pipeline.
   function typeInto(input, body) {
+    // PROVEN on real Shad (Redmi Note 8 Pro, Telegram Web K / Angular+Zone): the composer listens
+    // to keydown/keyup/paste — NOT 'input'. execCommand('insertText') + a keyup event syncs the
+    // model so the send button switches from 'record' to 'send'. (Verified via CDP on device.)
     input.focus();
-    // Clear any existing content FIRST to avoid duplication across retries.
     try { input.textContent = ""; } catch { }
-    // Insert text via exactly ONE method (avoid stacking paste + append + execCommand).
     let inserted = false;
     try { inserted = document.execCommand("insertText", false, body); } catch { inserted = false; }
     if (!inserted || !draftValue(input)) {
@@ -358,38 +359,21 @@
           const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
           if (setter) setter.call(input, body); else input.value = body;
         } catch { input.value = body; }
+        input.dispatchEvent(new Event("input", { bubbles: true }));
       } else {
-        // childList mutation (span) — triggers MutationObserver-based model sync.
-        try {
-          const span = document.createElement("span");
-          span.setAttribute("data-shad-assist", "1");
-          span.textContent = body;
-          input.appendChild(span);
-        } catch { input.textContent = body; }
+        input.textContent = body;
       }
     }
-    // Composition + input events (both help Telegram Web K register the text).
-    try {
-      input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
-      input.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: body }));
-      input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: body }));
-    } catch { }
-    const levels = [input];
-    let p = input.parentElement;
-    for (let i = 0; i < 5 && p; i++) { levels.push(p); p = p.parentElement; }
-    for (const el of levels) {
-      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    }
-    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) || "a" }));
-    // Mirror textarea sync (hidden ng-model textarea in some layouts).
+    // The events that actually drive Telegram Web K's composer model:
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: body.slice(-1) || "a" }));
+    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, cancelable: true, key: body.slice(-1) || "a" }));
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: body }));
+    // Mirror textarea sync (some layouts keep an ng-model textarea).
     const mirror = input.closest(".chat-input,.composer,.new-message-wrapper,.chat-input-wrapper,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
     if (mirror && typeof mirror.value === "string") {
       mirror.value = body;
-      mirror.dispatchEvent(new Event("input", { bubbles: true }));
-      mirror.dispatchEvent(new Event("change", { bubbles: true }));
+      mirror.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) || "a" }));
     }
-    // Force Angular digest + Ctrl pattern.
     forceDigest(input, body);
   }
   // Force AngularJS digest so the model/view (including send button state) updates immediately.
@@ -666,6 +650,21 @@
     }
     await waitFor(() => inSendMode(ctx, input, body) || sent(), 1800);
     const mobile = /android|iphone|ipad|mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 0;
+    if (sent()) return done();
+    // MOBILE (verified on device): Shad is Angular+Zone with NO global `angular`, so every JS-level
+    // send (triggerHandler, .click(), Enter, synthetic touch) is isTrusted=false and does NOT submit —
+    // worse, the synthetic Enter CLEARS the composer without sending. So on mobile we must NOT run the
+    // synthetic triggers. The model already synced via execCommand+keyup (button → 'send'); hand off a
+    // NATIVE trusted tap on the send button to the host.
+    if (mobile && core.words(typeof input.value === "string" ? input.value : text(input)) === core.words(body)) {
+      const btn = document.querySelector(".btn-send:not(.record)") ||
+        all(ctx.root, "button.btn-send,.send-button,[class*=send]").find(enabled) ||
+        document.querySelector(".btn-send");
+      const r = btn ? btn.getBoundingClientRect() : null;
+      return result("native", "متن آماده است؛ تپ native لازم است.",
+        { body, dpr: window.devicePixelRatio || 1,
+          x: r ? Math.round(r.left + r.width / 2) : 0, y: r ? Math.round(r.top + r.height / 2) : 0 });
+    }
     const done = () => result("done", reply ? "پاسخ در گفت‌وگو ارسال شد." : "پیام حاضر ارسال شد.");
     const findButton = () => sendCandidates(ctx).find(enabled) ||
       sendCandidates({ root: document }).find(enabled) ||
@@ -712,40 +711,12 @@
       if (await waitFor(sent, 2200)) return done();
       if (!draftValue(input)) return result("uncertain", "پیام ارسال شد، اما تأیید دقیق ممکن نشد. لطفاً در شاد بررسی کنید.");
     }
-    // If still not sent, try one more forceful approach: paste + Ctrl.send + triggerHandler
-    // Re-paste (Telegram Web K's paste handler directly updates its internal model)
-    input.focus();
-    try {
-      const dt2 = new DataTransfer();
-      dt2.setData("text/plain", body);
-      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt2 }));
-    } catch {}
-    await sleep(400);
-    ctrlSend();
-    await sleep(300);
-    if (await waitFor(sent, 1500)) return done();
-    forceDigest(input, body);
-    await sleep(300);
-    const btn = findButton();
-    if (btn) {
-      // triggerHandler invokes ng-click without needing a trusted event
-      try { if (typeof angular !== "undefined") angular.element(btn).triggerHandler("click"); } catch {}
-      if (await waitFor(sent, 1500)) return done();
-      btn.click();
+    // Desktop path only (mobile returned "native" above). Try a real click as the last resort.
+    if (core.words(typeof input.value === "string" ? input.value : text(input)) === core.words(body)) {
+      const btn = findButton();
+      btn?.click();
       if (await waitFor(sent, 2600)) return done();
       return result("uncertain", "دکمهٔ ارسال زده شد. نتیجه را در شاد بررسی کنید.");
-    }
-    // Absolute last: click every button near the input area
-    const nearby = all(document, "button")
-      .filter(b => { const r = b.getBoundingClientRect(); return r.bottom > window.innerHeight - 120 && r.right > window.innerWidth - 120; });
-    for (const b of nearby) { tap(b); if (await waitFor(sent, 1200)) return done(); }
-    // If text is still in DOM but not sent, signal app.js to use native trusted typing
-    // (dispatchKeyEvent per char) — the only reliable way to sync Telegram Web K's model on Android.
-    if (draftValue(input) && core.words(draftValue(input)) === core.words(body)) {
-      const btn = findButton();
-      const r = btn ? btn.getBoundingClientRect() : null;
-      return result("native", "متن آماده است، تایپ native لازم است.",
-        { body, x: r ? Math.round(r.left + r.width / 2) : 0, y: r ? Math.round(r.top + r.height / 2) : 0 });
     }
     clearDraft(input, body, group);
     return result("retry", "دکمهٔ ارسال پیام در شاد آماده نبود یا پیدا نشد.");
