@@ -345,48 +345,35 @@
   // because real mobile typing goes through the IME/composition pipeline.
   function typeInto(input, body) {
     input.focus();
-    // --- Method A: Paste event (Telegram Web K updates model on paste) ---
-    try {
-      const dt = new DataTransfer();
-      dt.setData("text/plain", body);
-      const pasteEvt = new ClipboardEvent("paste", {
-        bubbles: true, cancelable: true, clipboardData: dt
-      });
-      input.dispatchEvent(pasteEvt);
-    } catch { /* ClipboardEvent/DataTransfer may not be constructable */ }
-    // --- Method B: childList mutation via appendChild (triggers MutationObserver) ---
-    try {
-      input.textContent = "";
-      const span = document.createElement("span");
-      span.setAttribute("data-shad-assist", "1");
-      span.textContent = body;
-      input.appendChild(span);
-    } catch { input.textContent = body; }
-    // --- Method C: execCommand + composition (original approach, kept as fallback) ---
-    try {
-      const selection = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(input);
-      range.collapse(false);
-      selection.removeAllRanges();
-      selection.addRange(range);
-    } catch { }
+    // Clear any existing content FIRST to avoid duplication across retries.
+    try { input.textContent = ""; } catch { }
+    // Insert text via exactly ONE method (avoid stacking paste + append + execCommand).
+    let inserted = false;
+    try { inserted = document.execCommand("insertText", false, body); } catch { inserted = false; }
+    if (!inserted || !draftValue(input)) {
+      if (typeof input.value === "string" && !input.isContentEditable) {
+        try {
+          const proto = input instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+          if (setter) setter.call(input, body); else input.value = body;
+        } catch { input.value = body; }
+      } else {
+        // childList mutation (span) — triggers MutationObserver-based model sync.
+        try {
+          const span = document.createElement("span");
+          span.setAttribute("data-shad-assist", "1");
+          span.textContent = body;
+          input.appendChild(span);
+        } catch { input.textContent = body; }
+      }
+    }
+    // Composition + input events (both help Telegram Web K register the text).
     try {
       input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
       input.dispatchEvent(new CompositionEvent("compositionupdate", { bubbles: true, data: body }));
-      document.execCommand("insertText", false, body);
       input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: body }));
     } catch { }
-    // --- Method D: textarea/input native setter (for non-contenteditable) ---
-    if (typeof input.value === "string" && !input.isContentEditable) {
-      try {
-        const proto = input instanceof HTMLTextAreaElement
-          ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
-        if (setter) setter.call(input, body); else input.value = body;
-      } catch { input.value = body; }
-    }
-    // --- Dispatch input events on multiple levels (event delegation) ---
     const levels = [input];
     let p = input.parentElement;
     for (let i = 0; i < 5 && p; i++) { levels.push(p); p = p.parentElement; }
@@ -395,14 +382,14 @@
       el.dispatchEvent(new Event("change", { bubbles: true }));
     }
     input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: body.slice(-1) || "a" }));
-    // --- Mirror textarea sync ---
+    // Mirror textarea sync (hidden ng-model textarea in some layouts).
     const mirror = input.closest(".chat-input,.composer,.new-message-wrapper,.chat-input-wrapper,[class*=composer],[class*=input]")?.querySelector("textarea[name],textarea");
     if (mirror && typeof mirror.value === "string") {
       mirror.value = body;
       mirror.dispatchEvent(new Event("input", { bubbles: true }));
       mirror.dispatchEvent(new Event("change", { bubbles: true }));
     }
-    // --- Force Angular digest + Ctrl pattern ---
+    // Force Angular digest + Ctrl pattern.
     forceDigest(input, body);
   }
   // Force AngularJS digest so the model/view (including send button state) updates immediately.
@@ -752,12 +739,13 @@
     const nearby = all(document, "button")
       .filter(b => { const r = b.getBoundingClientRect(); return r.bottom > window.innerHeight - 120 && r.right > window.innerWidth - 120; });
     for (const b of nearby) { tap(b); if (await waitFor(sent, 1200)) return done(); }
-    // If text is still in DOM but not sent, signal app.js to use native Enter/Tap (Android WebView trusted events)
+    // If text is still in DOM but not sent, signal app.js to use native trusted typing
+    // (dispatchKeyEvent per char) — the only reliable way to sync Telegram Web K's model on Android.
     if (draftValue(input) && core.words(draftValue(input)) === core.words(body)) {
       const btn = findButton();
       const r = btn ? btn.getBoundingClientRect() : null;
-      return result("native", "متن آماده است، ارسال native لازم است.",
-        r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null);
+      return result("native", "متن آماده است، تایپ native لازم است.",
+        { body, x: r ? Math.round(r.left + r.width / 2) : 0, y: r ? Math.round(r.top + r.height / 2) : 0 });
     }
     clearDraft(input, body, group);
     return result("retry", "دکمهٔ ارسال پیام در شاد آماده نبود یا پیدا نشد.");

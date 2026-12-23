@@ -277,6 +277,36 @@ public final class MainActivity extends Activity {
                 });
                 return true;
             }
+            case "nativeType": {
+                // Reliable Android path: put text on the clipboard, focus+clear the composer,
+                // then dispatch a TRUSTED Ctrl+V (paste) followed by Enter. Telegram Web K syncs
+                // its model on paste, so the send button activates and Enter submits.
+                String text = args.optString("text", "");
+                main.post(() -> {
+                    android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("shad", text));
+                    shad.requestFocus();
+                    shad.evaluateJavascript(
+                        "var c=document.querySelector('.composer_rich_textarea,[contenteditable=true]');if(c){c.focus();c.textContent='';}",
+                        null);
+                    main.postDelayed(() -> {
+                        long now = SystemClock.uptimeMillis();
+                        shad.dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN,
+                            KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON));
+                        shad.dispatchKeyEvent(new KeyEvent(now, now + 10, KeyEvent.ACTION_UP,
+                            KeyEvent.KEYCODE_V, 0, KeyEvent.META_CTRL_ON));
+                        main.postDelayed(() -> {
+                            long t2 = SystemClock.uptimeMillis();
+                            shad.dispatchKeyEvent(new KeyEvent(t2, t2, KeyEvent.ACTION_DOWN,
+                                KeyEvent.KEYCODE_ENTER, 0));
+                            shad.dispatchKeyEvent(new KeyEvent(t2, t2 + 10, KeyEvent.ACTION_UP,
+                                KeyEvent.KEYCODE_ENTER, 0));
+                        }, 500);
+                    }, 300);
+                });
+                return true;
+            }
             case "nativeTap": {
                 int x = args.getInt("x");
                 int y = args.getInt("y");

@@ -394,17 +394,24 @@
     // If shad.js returned "native" state, use Android native trusted events
     if (sendResult.state === "native") {
       if (!canSend()) return;
-      await native("nativeEnter").catch(() => {});
-      await new Promise(r => setTimeout(r, 1800));
-      if (state.attempts[key] === "done") return;
-      // Still not sent? Try native tap on the button position
-      if (sendResult.data && sendResult.data.x) {
-        await native("nativeTap", sendResult.data).catch(() => {});
-        await new Promise(r => setTimeout(r, 1800));
-      }
-      // Final check
+      // Trusted per-character typing + Enter (syncs Telegram Web K model on Android WebView).
+      const d = sendResult.data || {};
+      await native("nativeType", { text: d.body || attendanceBody }).catch(() => {});
+      await new Promise(r => setTimeout(r, 2200));
       const verify = await remote("checkSent", { group, body: attendanceBody, after: range.textStart }).catch(() => null);
       if (verify?.sent) {
+        remember(key, "done");
+        record(title, "پیام حاضر ارسال شد (native type).");
+        showNotice(title + " · پیام حاضر ارسال شد.");
+        return;
+      }
+      // Fallback: native Enter then native tap on the button.
+      await native("nativeEnter").catch(() => {});
+      await new Promise(r => setTimeout(r, 1500));
+      if (d.x && d.y) await native("nativeTap", { x: d.x, y: d.y }).catch(() => {});
+      await new Promise(r => setTimeout(r, 1500));
+      const verify2 = await remote("checkSent", { group, body: attendanceBody, after: range.textStart }).catch(() => null);
+      if (verify2?.sent) {
         remember(key, "done");
         record(title, "پیام حاضر ارسال شد (native).");
         showNotice(title + " · پیام حاضر ارسال شد.");
